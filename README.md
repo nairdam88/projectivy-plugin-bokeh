@@ -4,9 +4,9 @@ Animated wallpapers for [Projectivy Launcher](https://play.google.com/store/apps
 
 Lava lamps, floating bubbles, or your own photo with a bit of life in it.
 
-[![Bokeh preview](docs/preview.webp)](docs/bokeh.mp4)
+https://github.com/user-attachments/assets/dedf8761-a818-4f2a-acf0-6e56b76fcad6
 
-[Watch the full video](docs/bokeh.mp4) (56 seconds, with sound)
+56 seconds, with sound.
 
 ## Download and set up
 
