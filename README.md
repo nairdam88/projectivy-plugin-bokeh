@@ -12,7 +12,7 @@ Lava lamps, floating bubbles, or your own photo with a bit of life in it.
 
 You need **Projectivy Premium** and Android 8 or newer.
 
-Open the **Downloader** app on your TV and enter code **`CODE`**, or [download the APK](../../releases/latest/download/bokeh-release.apk).
+Open the **Downloader** app on your TV and enter code **`4621918`**, or [download the APK](../../releases/latest/download/bokeh-release.apk).
 
 Once it's installed:
 
