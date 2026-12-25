@@ -1,0 +1,7 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" xmlns:tools="http://schemas.android.com/tools">
+    <application>
+        <activity android:name=".EncoderTestActivity" android:exported="true" />
+        <!-- Same plugin id as the release build: the launcher would mix the two up -->
+        <service android:name=".WallpaperProviderService" tools:node="remove" />
+    </application>
+</manifest>

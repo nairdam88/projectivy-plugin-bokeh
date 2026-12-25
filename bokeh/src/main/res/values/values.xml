@@ -1,0 +1,7 @@
+<resources>
+    <string name="plugin_name">Bokeh</string>
+    <string name="plugin_uuid" translatable="false">e8b1cf71-fdd0-4ef8-bd13-6940cec4f1c3</string>
+    <!-- 0: Projectivy 4.74 does not drop its cached answer when told about an update, so a new look would wait for this to run out -->
+    <integer name="items_cache_duration_millis">0</integer>
+    <style name="Theme.Bokeh" parent="@style/Theme.Leanback.GuidedStep" />
+</resources>

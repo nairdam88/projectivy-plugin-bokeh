@@ -1,0 +1,47 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+
+    <uses-permission android:name="tv.projectivy.plugin.permission.SEND_WALLPAPER_UPDATE" />
+    <!-- Only for choosing a photo as background; asked for when the user opens that list -->
+    <uses-permission android:name="android.permission.READ_MEDIA_IMAGES" />
+    <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32" />
+    <uses-feature android:name="android.hardware.touchscreen" android:required="false" />
+    <uses-feature android:name="android.software.leanback" android:required="true" />
+    <uses-feature android:glEsVersion="0x00030000" android:required="true" />
+
+    <queries><package android:name="com.spocky.projengmenu" /></queries>
+
+    <application
+        android:allowBackup="false"
+        android:label="@string/plugin_name"
+        android:icon="@drawable/ic_bokeh"
+        android:banner="@drawable/ic_banner"
+        android:theme="@style/Theme.Bokeh">
+
+        <activity android:name=".SettingsActivity" android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LEANBACK_LAUNCHER" />
+            </intent-filter>
+        </activity>
+
+        <service android:name=".WallpaperProviderService" android:exported="true"
+            android:label="@string/plugin_name" android:icon="@drawable/ic_bokeh"
+            tools:ignore="ExportedService">
+            <intent-filter><action android:name="tv.projectivy.plugin.WALLPAPER_PROVIDER" /></intent-filter>
+            <meta-data android:name="apiVersion" android:value="1" />
+            <meta-data android:name="uuid" android:value="@string/plugin_uuid" />
+            <meta-data android:name="name" android:value="@string/plugin_name" />
+            <meta-data android:name="settingsActivity" android:value=".SettingsActivity" />
+            <meta-data android:name="itemsCacheDurationMillis" android:value="@integer/items_cache_duration_millis" />
+            <!-- 1 = TIME_ELAPSED only: no work while the user navigates -->
+            <meta-data android:name="updateMode" android:value="1" />
+        </service>
+
+        <!-- Read-only: serves only finished loops to the launcher -->
+        <provider android:name=".LoopProvider"
+            android:authorities="${applicationId}.loops" android:exported="true"
+            tools:ignore="ExportedContentProvider" />
+    </application>
+</manifest>

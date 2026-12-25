@@ -1,0 +1,66 @@
+# Bokeh
+
+Animated wallpapers for [Projectivy Launcher](https://play.google.com/store/apps/details?id=com.spocky.projengmenu) on Android TV and Google TV.
+
+Lava lamps, floating bubbles, or your own photo with a bit of life in it.
+
+[![Bokeh preview](docs/preview.webp)](docs/bokeh.mp4)
+
+[Watch the full video](docs/bokeh.mp4) (56 seconds, with sound)
+
+## Download and set up
+
+You need **Projectivy Premium** and Android 8 or newer.
+
+Open the **Downloader** app on your TV and enter code **`CODE`**, or get the APK from [Releases](../../releases/latest).
+
+Once it's installed:
+
+1. Open **Projectivy Settings → Appearance → Wallpaper → Launcher wallpaper**.
+2. Choose **Bokeh**.
+
+That's it, the wallpaper starts moving.
+
+To change how it looks, open **Bokeh** from your apps. Everything you change is previewed live. When you like it, choose **Apply** and go back to the home screen. Your TV then needs a minute or two to make the new wallpaper.
+
+## What you can change
+
+| | |
+|---|---|
+| **Motion** | Lava lamp, floating or colliding |
+| **Shapes** | Circles, hexagons, rings or mixed |
+| **Colors** | 8 palettes, or your own |
+| **Bubbles** | Amount, size, speed, brightness and transparency |
+| **Your photo** | 8 slow motions, plus speed and blur. The bubbles take their colors from the photo |
+
+Don't like where the bubbles are? Press **Shuffle**.
+
+## Screenshots
+
+| Lava lamp | Colliding hexagons | Your own photo |
+|---|---|---|
+| ![Grey lava lamp](docs/lava.jpg) | ![Blue hexagons](docs/shapes.jpg) | ![Fern photo with green bubbles](docs/photo.jpg) |
+
+| Photo settings | Bubble settings |
+|---|---|
+| ![Photo settings](docs/settings-photo.jpg) | ![Bubble settings](docs/settings-bubbles.jpg) |
+
+## Good to know
+
+- **Can't find your photos?** Copy them to the TV's own storage and allow Bokeh to see your photos when it asks.
+- **Wallpaper didn't change?** Stay on the home screen for a minute.
+- **Privacy:** no account, no ads, no internet access. Your photos stay on your TV.
+
+Found a bug or have an idea? [Open an issue](../../issues).
+
+## Build it yourself
+
+You need JDK 21 and the Android SDK.
+
+```
+./gradlew assembleRelease
+```
+
+## License
+
+[Apache 2.0](LICENSE). Bokeh is a hobby project and isn't affiliated with Projectivy.
