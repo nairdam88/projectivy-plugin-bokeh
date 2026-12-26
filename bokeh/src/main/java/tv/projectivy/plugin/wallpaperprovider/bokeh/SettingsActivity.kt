@@ -9,6 +9,7 @@ import android.graphics.drawable.BitmapDrawable
 import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
 import android.opengl.GLSurfaceView
+import android.os.Build
 import android.os.Bundle
 import android.os.SystemClock
 import android.text.SpannableString
@@ -159,7 +160,7 @@ class MainStep : Step() {
         }?.name ?: "Custom"
         val hasPhoto = c.photo.isNotEmpty()
         return listOfNotNull(
-            action(APPLY, "Apply", "Render and use this look"),
+            GuidedAction.Builder(requireContext()).id(APPLY).title("Apply").description("Render and use this look").multilineDescription(true).build(),
             action(PHOTO, "Photo background", if (hasPhoto) "On" else "None"),
             if (hasPhoto) action(BLUR, "Photo blur", slider(c.blur)) else null,
             if (hasPhoto) action(PHOTO_MOTION, "Photo motion", PhotoMotionStep.CHOICES.first { it.first == c.photoMotion }.second) else null,
@@ -196,7 +197,7 @@ class MainStep : Step() {
         apply.description = when {
             busy -> "Rendering… $percent%"
             percent == 100 -> "Done. Press Home to see it."
-            else -> "Rendering failed. Please try again."
+            else -> "Rendering failed on ${Build.MODEL}, Android ${Build.VERSION.RELEASE}:\n${LoopStore.error}"
         }
         host.setPreviewRunning(!busy)
         notifyActionChanged(findActionPositionById(APPLY))

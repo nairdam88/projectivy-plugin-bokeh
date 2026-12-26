@@ -31,6 +31,10 @@ object LoopStore {
     /** Called on the main thread: percent 0..100, -1 on failure. */
     var listener: ((Int) -> Unit)? = null
 
+    /** Why the last render failed, to show to the user: there is no other way to hear about it. */
+    @Volatile var error = ""
+        private set
+
     /** True from Apply until the launcher has picked up the new loop. */
     @Volatile var pending = false
         private set
@@ -99,6 +103,7 @@ object LoopStore {
                 report(100)
             } catch (e: Exception) {
                 Log.e("Bokeh", "Render failed", e)
+                error = e.message ?: e.javaClass.simpleName
                 report(-1)
             } finally {
                 temporary.delete()

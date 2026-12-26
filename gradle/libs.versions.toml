@@ -4,8 +4,8 @@ appId = "tv.projectivy.plugin.wallpaperprovider.bokeh"
 compileSdk = "36"
 minSdk = "26"
 targetSdk = "36"
-versionCode = "8"
-versionName = "1.7"
+versionCode = "9"
+versionName = "1.8"
 
 # Kotlin
 kotlin = "2.3.21"  # https://github.com/JetBrains/kotlin/releases
