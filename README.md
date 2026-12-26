@@ -23,6 +23,18 @@ That's it, the wallpaper starts moving.
 
 To change how it looks, open **Bokeh** from your apps. Everything you change is previewed live. When you like it, choose **Apply** and go back to the home screen. Your TV then needs a minute or two to make the new wallpaper.
 
+## Important: turn off Projectivy's shadow
+
+Projectivy draws a dark shadow over your wallpaper. On soft backgrounds like these, it can show up as ugly rings or stripes that don't move.
+
+To get rid of them, open **Projectivy Settings → Appearance → Wallpaper → Picture adjustment** and set **Shadow overlay opacity** to **0%**.
+
+| Shadow on | Shadow at 0% |
+|---|---|
+| ![Bokeh wallpaper with stepped rings along the left and bottom](docs/shadow-on.jpg) | ![The same wallpaper without rings](docs/shadow-off.jpg) |
+
+The rings are exaggerated here so you can see them in a small picture. On a TV they're fainter.
+
 ## What you can change
 
 | | |
