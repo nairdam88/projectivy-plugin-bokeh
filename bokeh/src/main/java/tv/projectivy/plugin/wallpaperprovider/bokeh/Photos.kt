@@ -9,11 +9,13 @@ import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Matrix
 import android.graphics.Paint
+import android.media.ExifInterface
 import android.net.Uri
 import android.os.Build
 import android.provider.MediaStore
 import android.util.Log
 import java.io.File
+import java.io.InputStream
 import kotlin.math.max
 
 /**
@@ -26,6 +28,7 @@ object Photos {
     private const val WIDTH = 1920
     private const val HEIGHT = 1080
     private const val KEEP = 12
+    private const val MAX_PIXELS = 16_000_000L
     private val NAME = Regex("[0-9a-f]{1,24}\\.jpg")
 
     val permission = if (Build.VERSION.SDK_INT >= 33) Manifest.permission.READ_MEDIA_IMAGES else Manifest.permission.READ_EXTERNAL_STORAGE
@@ -50,7 +53,8 @@ object Photos {
         )?.use {
             while (it.moveToNext() && found.size < 200) {
                 val id = it.getLong(0)
-                found += Entry(ContentUris.withAppendedId(table, id), it.getString(1) ?: "Photo", "%x%x.jpg".format(id, it.getLong(2)))
+                // The "e" tells these apart from copies made before 1.9, which could be sideways
+                found += Entry(ContentUris.withAppendedId(table, id), it.getString(1) ?: "Photo", "e%x%x.jpg".format(id, it.getLong(2)))
             }
         }
         return found
@@ -67,8 +71,11 @@ object Photos {
         if (!target.isFile) {
             val picture = decode(context, entry.uri, WIDTH, HEIGHT) ?: return null
             val temporary = File(directory(context), entry.key + ".tmp")
-            temporary.outputStream().use { picture.compress(Bitmap.CompressFormat.JPEG, 95, it) }
-            if (!temporary.renameTo(target)) return null
+            val written = temporary.outputStream().use { picture.compress(Bitmap.CompressFormat.JPEG, 95, it) }
+            if (!written || !temporary.renameTo(target)) { // storage full
+                temporary.delete()
+                return null
+            }
             val used = Prefs.load(context).photo
             directory(context).listFiles().orEmpty().sortedByDescending { it.lastModified() }.drop(KEEP)
                 .filter { it.name != used }.forEach { it.delete() }
@@ -94,13 +101,34 @@ object Photos {
         fun open() = if (asset != null) context.assets.open(asset) else context.contentResolver.openInputStream(uri)
         val size = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         open()?.use { BitmapFactory.decodeStream(it, null, size) }
+        val degrees = runCatching { open()?.use { rotation(it) } }.getOrNull() ?: 0 // not every format can hold it
+        val across = if (degrees % 180 == 0) size.outWidth else size.outHeight
+        val down = if (degrees % 180 == 0) size.outHeight else size.outWidth
         val options = BitmapFactory.Options().apply { inSampleSize = 1 }
-        while (size.outWidth / (options.inSampleSize * 2) >= width && size.outHeight / (options.inSampleSize * 2) >= height) options.inSampleSize *= 2
-        open()?.use { BitmapFactory.decodeStream(it, null, options) }?.let { cover(it, width, height) }
+        fun half() = options.inSampleSize * 2
+        // The second rule is for panoramas: their short side alone would keep them at full size
+        while (across / half() >= width && down / half() >= height || across.toLong() * down / options.inSampleSize / options.inSampleSize > MAX_PIXELS) {
+            options.inSampleSize *= 2
+        }
+        open()?.use { BitmapFactory.decodeStream(it, null, options) }?.let { cover(turn(it, degrees), width, height) }
     } catch (e: Exception) {
         Log.w("Bokeh", "Can't read $uri", e)
         null
+    } catch (e: OutOfMemoryError) {
+        Log.w("Bokeh", "Too large: $uri", e)
+        null
     }
+
+    /** Phones store photos as the sensor saw them, with a note on how to hold them. BitmapFactory ignores it. */
+    private fun rotation(stream: InputStream) = when (ExifInterface(stream).getAttributeInt(ExifInterface.TAG_ORIENTATION, 0)) {
+        ExifInterface.ORIENTATION_ROTATE_90 -> 90
+        ExifInterface.ORIENTATION_ROTATE_180 -> 180
+        ExifInterface.ORIENTATION_ROTATE_270 -> 270
+        else -> 0
+    }
+
+    private fun turn(source: Bitmap, degrees: Int) = if (degrees == 0) source else
+        Bitmap.createBitmap(source, 0, 0, source.width, source.height, Matrix().apply { setRotate(degrees.toFloat()) }, true)
 
     /** Scales in halves (no shimmer) and crops to the middle. */
     private fun cover(source: Bitmap, width: Int, height: Int): Bitmap {

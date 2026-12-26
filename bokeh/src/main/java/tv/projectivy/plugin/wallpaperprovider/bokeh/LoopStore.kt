@@ -101,7 +101,7 @@ object LoopStore {
                 pending = true
                 main.post { if (!settingsVisible) startCalling(app) }
                 report(100)
-            } catch (e: Exception) {
+            } catch (e: Throwable) {
                 Log.e("Bokeh", "Render failed", e)
                 error = e.message ?: e.javaClass.simpleName
                 report(-1)

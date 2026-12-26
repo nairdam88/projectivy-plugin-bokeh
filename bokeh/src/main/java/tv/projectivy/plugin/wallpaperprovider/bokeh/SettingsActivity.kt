@@ -393,9 +393,18 @@ class PhotoStep : Step() {
         val photo = photos[id.toInt()]
         importer.execute {
             if (focused != id) return@execute
-            val name = Photos.import(app, photo) ?: return@execute
-            val (color1, color2) = Photos.colors(Photos.load(app, name, halfSize = true) ?: return@execute)
-            view?.post { if (isAdded && focused == id) use(config.copy(photo = name, color1 = color1, color2 = color2)) }
+            val look = runCatching {
+                val name = Photos.import(app, photo)
+                val (color1, color2) = Photos.colors(Photos.load(app, name!!, halfSize = true)!!)
+                config.copy(photo = name, color1 = color1, color2 = color2)
+            }.getOrNull()
+            view?.post {
+                if (!isAdded) return@post
+                if (look == null) {
+                    findActionById(id)?.description = "Can't open this photo"
+                    notifyActionChanged(findActionPositionById(id))
+                } else if (focused == id) use(look)
+            }
         }
     }
 

@@ -52,7 +52,7 @@ object LoopEncoder {
                 encodeWith(attempt.info, attempt.quality, config, photo, target, 0, FRAMES, attempt.width, attempt.height, onProgress)
                 android.util.Log.i("Bokeh", "Encoded with $attempt")
                 return
-            } catch (e: Exception) {
+            } catch (e: Throwable) { // also when out of memory: a smaller size may still fit
                 android.util.Log.w("Bokeh", "$attempt failed", e)
                 errors += "$attempt: ${(e.message ?: e.javaClass.simpleName).take(120)}"
             }
