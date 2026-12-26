@@ -4,7 +4,13 @@ import android.content.Context
 import android.graphics.Color
 import org.json.JSONObject
 
-data class Palette(val name: String, val background: Int, val color1: Int, val color2: Int)
+/** [motion] and [amount] are only set by palettes that need them for their look; the others keep what was chosen. */
+data class Palette(
+    val name: String, val background: Int, val color1: Int, val color2: Int, val motion: Int? = null, val amount: Int? = null
+) {
+    fun applyTo(c: BokehConfig) =
+        c.copy(background = background, color1 = color1, color2 = color2, motion = motion ?: c.motion, amount = amount ?: c.amount)
+}
 
 /** Everything that determines how a loop looks. Levels are 0 (low), 1 (normal), 2 (high). */
 data class BokehConfig(
@@ -28,10 +34,14 @@ data class BokehConfig(
     val photoMotion: Int = DRIFT,
     val photoSpeed: Int = 1,
 ) {
+    /** On a black background only the shapes give light, so that OLED TVs can switch off all other pixels. */
+    val pureBlack: Boolean get() = photo.isEmpty() && background and 0xFFFFFF == 0
+
     /** File-name-safe id; a new look gets a new URI, so the launcher never reuses a stale video. */
     val key: String
         get() = "v$LOOK_VERSION-${hex(background)}-${hex(color1)}-${hex(color2)}-$amount$size$speed$brightness$motion$shape-$seed".lowercase() +
             (if (transparency == 50) "" else "-t$transparency") +
+            (if (pureBlack) "-black" else "") +
             (if (photo.isEmpty()) "" else "-${photo.removeSuffix(".jpg")}-$blur-$photoMotion$photoSpeed")
 
     fun toJson(): String = JSONObject()
@@ -70,6 +80,8 @@ data class BokehConfig(
             Palette("Aurora", 0xFF081A2B.toInt(), 0xFF39E0A0.toInt(), 0xFF9A6BFF.toInt()),
             Palette("Champagne", 0xFF1F1912.toInt(), 0xFFE8C48A.toInt(), 0xFFFFF0D2.toInt()),
             Palette("Graphite", 0xFF14161A.toInt(), 0xFF8794A8.toInt(), 0xFFC9D2DE.toInt()),
+            Palette("OLED Amber", 0xFF000000.toInt(), 0xFFFF8A2B.toInt(), 0xFFFFC46B.toInt(), FLOAT, 0),
+            Palette("OLED Teal", 0xFF000000.toInt(), 0xFF12B5A6.toInt(), 0xFF3F9BFF.toInt(), FLOAT, 0),
         )
 
         fun hex(color: Int) = "%06X".format(color and 0xFFFFFF)

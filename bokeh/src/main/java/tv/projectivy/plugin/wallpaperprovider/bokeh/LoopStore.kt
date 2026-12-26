@@ -17,6 +17,7 @@ import tv.projectivy.plugin.wallpaperprovider.api.WallpaperProviderContract
 import java.io.File
 import java.io.FileNotFoundException
 import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicInteger
 
 /** Owns the rendered loops and renders at most one at a time. */
 object LoopStore {
@@ -38,6 +39,8 @@ object LoopStore {
     /** True from Apply until the launcher has picked up the new loop. */
     @Volatile var pending = false
         private set
+    private val jobs = AtomicInteger()
+    private val waiting = mutableListOf<() -> Unit>()   // main thread only
     private var settingsVisible = false
     private var calls = 0
 
@@ -55,6 +58,9 @@ object LoopStore {
     }
 
     fun onServed() { pending = false }
+
+    /** Main thread only: calls [action] now, or once nothing is being rendered any more. */
+    fun whenIdle(action: () -> Unit) { if (jobs.get() == 0) action() else waiting += action }
 
     private fun startCalling(app: Context) {
         calls = 0
@@ -84,6 +90,7 @@ object LoopStore {
 
     fun render(context: Context, config: BokehConfig) {
         val app = context.applicationContext
+        jobs.incrementAndGet()
         worker.execute {
             val target = file(app, config)
             val temporary = File(app.cacheDir, "render.mp4")
@@ -107,6 +114,7 @@ object LoopStore {
                 report(-1)
             } finally {
                 temporary.delete()
+                main.post { if (jobs.decrementAndGet() == 0) waiting.toList().also { waiting.clear() }.forEach { it() } }
             }
         }
     }

@@ -62,7 +62,14 @@ class BokehScene(
     }
 
     private val backdrop = photo?.let { PhotoBackdrop(it, config, width, height) }
-    private val strength = (100 - config.transparency) / 50f
+    private val black = backdrop == null && config.pureBlack
+    // Without the glow behind them the shapes need some more light of their own
+    private val strength = (100 - config.transparency) / 50f * when {
+        !black -> 1f
+        config.motion == BokehConfig.LAVA -> 2.2f
+        config.motion == BokehConfig.COLLIDE -> 2.4f
+        else -> 3.6f // these also fade in and out
+    }
     /** How much a shape hides the photo behind it. */
     private val cover = if (backdrop == null) 0f else 0.35f + 0.5f * (strength - 1).coerceAtLeast(0f)
 
@@ -87,7 +94,7 @@ class BokehScene(
         glUniform4f(shape.uniform("uAxis"), 1f, 0f, 1f, 0f)
         glUniform1f(shape.uniform("uStretch"), 1f)
         // Large, very soft light areas: the blurred background
-        if (backdrop == null) {
+        if (backdrop == null && !black) {
             glow(0.22f * aspect + 0.10f * cos(turn), 0.75f + 0.08f * sin(turn), 0.95f, c1, 0.26f * light)
             glow(0.80f * aspect + 0.12f * sin(turn), 0.25f + 0.08f * cos(turn), 1.00f, c2, 0.20f * light)
             glow(0.55f * aspect - 0.10f * sin(turn), 0.55f - 0.10f * cos(turn), 0.70f, mix(c1, c2, 0.5f), 0.12f * light)
@@ -108,6 +115,7 @@ class BokehScene(
         glBindTexture(GL_TEXTURE_2D, texture[0])
         glUniform1i(finish.uniform("uScene"), 0)
         glUniform1f(finish.uniform("uGrain"), grain / 255f)
+        glUniform1f(finish.uniform("uBlack"), if (black) 1f else 0f)
         glDrawArrays(GL_TRIANGLE_STRIP, 0, 4)
     }
 
@@ -128,6 +136,7 @@ class BokehScene(
         glUniform1f(program.uniform("uAspect"), aspect)
         glUniform1f(program.uniform("uLight"), strength * if (backdrop == null) light else light * 0.8f)
         glUniform1f(program.uniform("uCover"), cover)
+        glUniform1f(program.uniform("uBlack"), if (black) 1f else 0f)
         glUniform3fv(program.uniform("uColor1"), 1, c1, 0)
         glUniform3fv(program.uniform("uColor2"), 1, c2, 0)
         glDrawArrays(GL_TRIANGLE_STRIP, 0, 4)
@@ -238,6 +247,7 @@ uniform float uTurn;
 uniform float uAspect;
 uniform float uLight;
 uniform float uCover;
+uniform float uBlack;
 uniform vec3 uColor1;
 uniform vec3 uColor2;
 out vec4 outColor;
@@ -264,6 +274,7 @@ void main() {
     }
     float low = pool(0.035 + 0.025 * sin(s.x * 2.6 + uTurn) - p.y);
     float high = pool(p.y - 0.985 + 0.020 * sin(s.x * 3.1 - uTurn));
+    low *= 1.0 - uBlack; high *= 1.0 - uBlack; // the pools would keep the top and bottom lit all the time
     field.x += low + high;
     tint.x += low * 0.15 + high * 0.85;
     vec2 m = tint / max(field, vec2(1e-4));
@@ -272,6 +283,7 @@ void main() {
     float body = smoothstep(0.42, 0.72, field.x);
     float rim = body * (1.0 - smoothstep(0.55, 2.40, field.x));
     float halo = smoothstep(0.0, 0.56, field.x) * 0.07;
+    back *= 1.0 - uBlack; halo *= 1.0 - uBlack; // too faint on black: they turn into dull smudges
     float front = body * (0.13 + 0.13 * (1.0 - s.y)) + rim * 0.17 + halo; // lit from below, like the lamp
     vec3 c = (mix(uColor1, uColor2, m.y) * back + mix(uColor1, uColor2, m.x) * front) * uLight;
     outColor = vec4(c, uCover * min(1.0, 2.0 * max(c.r, max(c.g, c.b))));
@@ -282,6 +294,7 @@ precision highp float;
 in vec2 vUv;
 uniform sampler2D uScene;
 uniform float uGrain;
+uniform float uBlack;
 float hash(vec2 p) {
     vec3 q = fract(vec3(p.xyx) * 0.1031);
     q += dot(q, q.yzx + 33.33);
@@ -295,7 +308,12 @@ void main() {
     // Fine fixed grain (triangular noise) keeps the gradients from breaking up into visible steps
     vec2 cell = floor(gl_FragCoord.xy);
     float n = hash(cell) + hash(cell + 71.7) - 1.0;
-    outColor = vec4(c + n * uGrain, 1.0);
+    // On black: no grain where there is no light, and no long fade through the levels just above black,
+    // which many OLED panels show as blotches
+    float light = max(c.r, max(c.g, c.b));
+    float lit = mix(1.0, smoothstep(0.012, 0.075, light), uBlack);
+    c /= mix(1.0, max(1.0, light), uBlack); // too bright: keep the color instead of turning white
+    outColor = vec4(c * lit + n * uGrain * lit, 1.0);
 }"""
     }
 }

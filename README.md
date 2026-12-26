@@ -41,11 +41,19 @@ The rings are exaggerated here so you can see them in a small picture. On a TV t
 |---|---|
 | **Motion** | Lava lamp, floating or colliding |
 | **Shapes** | Circles, hexagons, rings or mixed |
-| **Colors** | 8 palettes, or your own |
+| **Colors** | 10 palettes, or your own |
 | **Bubbles** | Amount, size, speed, brightness and transparency |
 | **Your photo** | 8 slow motions, plus speed and blur. The bubbles take their colors from the photo |
 
 Don't like where the bubbles are? Press **Shuffle**.
+
+## For OLED TVs
+
+Pick the **OLED Amber** or **OLED Teal** palette. The background is pure black, so your TV can switch those pixels off, and only the bubbles glow. Any other look becomes pure black too if you set **Background color** to black.
+
+Turn off Projectivy's shadow as described above, or the black turns dark grey.
+
+![Amber bubbles on pure black](docs/oled.jpg)
 
 ## Screenshots
 

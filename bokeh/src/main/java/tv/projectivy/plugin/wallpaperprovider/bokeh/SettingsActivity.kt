@@ -24,6 +24,7 @@ import androidx.fragment.app.FragmentActivity
 import androidx.leanback.app.GuidedStepSupportFragment
 import androidx.leanback.widget.GuidanceStylist.Guidance
 import androidx.leanback.widget.GuidedAction
+import androidx.lifecycle.Lifecycle
 import java.util.concurrent.Executors
 import javax.microedition.khronos.egl.EGLConfig
 import javax.microedition.khronos.opengles.GL10
@@ -63,7 +64,12 @@ class SettingsActivity : FragmentActivity() {
 
     override fun onResume() { super.onResume(); previewView.onResume() }
     override fun onStart() { super.onStart(); LoopStore.onSettingsVisible(this, true) }
-    override fun onStop() { LoopStore.onSettingsVisible(this, false); super.onStop() }
+    override fun onStop() {
+        LoopStore.onSettingsVisible(this, false)
+        super.onStop()
+        // Home only hides this screen, and the preview would hold on to its graphics memory
+        if (!isChangingConfigurations) LoopStore.whenIdle { if (!lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) finish() }
+    }
     override fun onPause() {
         previewView.onPause()
         if (LoopStore.pending) runCatching { startService(Intent(this, WallpaperProviderService::class.java)) }
@@ -290,13 +296,11 @@ class PaletteStep : Step() {
 
     override fun onCreateActions(actions: MutableList<GuidedAction>, savedInstanceState: Bundle?) {
         BokehConfig.PALETTES.forEachIndexed { i, p ->
-            actions += action(i.toLong(), p.name, icon = swatch(p.background, p.color1, p.color2))
+            actions += action(i.toLong(), p.name, if (p.background and 0xFFFFFF == 0) "Pure black background" else null, icon = swatch(p.background, p.color1, p.color2))
         }
     }
 
-    private fun with(action: GuidedAction) = BokehConfig.PALETTES[action.id.toInt()].let {
-        host.config.copy(background = it.background, color1 = it.color1, color2 = it.color2)
-    }
+    private fun with(action: GuidedAction) = BokehConfig.PALETTES[action.id.toInt()].applyTo(host.config)
 
     override fun onGuidedActionFocused(action: GuidedAction) = host.show(with(action))
     override fun onGuidedActionClicked(action: GuidedAction) {
@@ -470,7 +474,7 @@ class ColorStep : Step() {
         const val HEX = 100L
         val DARK = listOf(
             "Night violet" to 0xFF14122B, "Midnight blue" to 0xFF0A1430, "Deep teal" to 0xFF06202E, "Dark green" to 0xFF0B2018,
-            "Wine" to 0xFF2A0F1E, "Dark brown" to 0xFF24140C, "Charcoal" to 0xFF14161A, "Black" to 0xFF000000
+            "Wine" to 0xFF2A0F1E, "Dark brown" to 0xFF24140C, "Charcoal" to 0xFF14161A, "Black (for OLED)" to 0xFF000000
         ).map { it.first to it.second.toInt() }
         val LIGHT = listOf(
             "Red" to 0xFFFF4D4D, "Orange" to 0xFFFF8A3C, "Gold" to 0xFFFFC46B, "Lime" to 0xFFB6E36B, "Green" to 0xFF3FBF7F,
