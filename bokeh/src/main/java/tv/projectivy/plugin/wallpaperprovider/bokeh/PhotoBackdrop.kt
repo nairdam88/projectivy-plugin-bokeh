@@ -4,12 +4,9 @@ import android.graphics.Bitmap
 import android.opengl.GLES30.*
 import android.opengl.GLUtils
 import kotlin.math.ceil
-import kotlin.math.cos
-import kotlin.math.min
-import kotlin.math.sin
 
 /** The photo behind the bubbles: blurred once, then moved slowly. Every motion ends where it began. */
-internal class PhotoBackdrop(photo: Bitmap, private val config: BokehConfig, width: Int, height: Int) {
+internal class PhotoBackdrop(photo: Bitmap, private val config: BokehConfig, look: Look, width: Int, height: Int) {
     private val program = BokehScene.Program(BokehScene.FULL_VERTEX, PHOTO_FRAGMENT)
     private val textures = IntArray(3)
     private val framebuffers = IntArray(2)
@@ -20,8 +17,7 @@ internal class PhotoBackdrop(photo: Bitmap, private val config: BokehConfig, wid
         val tiny = Bitmap.createScaledBitmap(Bitmap.createScaledBitmap(photo, 240, 135, true), 60, 34, true)
         val pixels = IntArray(60 * 34).also { tiny.getPixels(it, 0, 60, 0, 0, 60, 34) }
         val mean = pixels.sumOf { 0.21 * (it shr 16 and 255) + 0.72 * (it shr 8 and 255) + 0.07 * (it and 255) } / pixels.size / 255
-        // Every photo ends up equally dark, so icons and text stay readable
-        gain = min(floatArrayOf(0.08f, 0.13f, 0.20f)[config.brightness] / mean.toFloat().coerceAtLeast(0.01f), 2.5f)
+        gain = look.photoGain(mean.toFloat())
 
         glGenTextures(3, textures, 0)
         glBindTexture(GL_TEXTURE_2D, textures[0])
@@ -30,8 +26,7 @@ internal class PhotoBackdrop(photo: Bitmap, private val config: BokehConfig, wid
         glGenerateMipmap(GL_TEXTURE_2D)
 
         // Blur at a lower resolution when it is strong: same picture, far fewer samples
-        val amount = config.blur / 100f
-        val sigma = 0.08f * amount * amount * height
+        val sigma = look.photoBlur(height)
         var scale = 1
         while (sigma / scale > 6f) scale *= 2
         val w = width / scale
@@ -69,27 +64,15 @@ internal class PhotoBackdrop(photo: Bitmap, private val config: BokehConfig, wid
     }
 
     fun draw(position: Float) {
-        // Whole rounds only, or the loop would jump. Slower than one round means a shorter way instead.
-        val turn = position * intArrayOf(1, 1, 2, 3)[config.photoSpeed]
-        val way = if (config.photoSpeed == 0) 0.5f else 1f
-        var zoom = 1f; var x = 0f; var y = 0f; var angle = 0f; var ripple = 0f
-        when (config.photoMotion) {
-            BokehConfig.DRIFT -> { zoom = 1.10f; x = 0.040f * way * cos(turn); y = 0.040f * way * sin(turn) }
-            BokehConfig.ZOOM -> zoom = 1.12f - 0.11f * way * cos(turn)
-            BokehConfig.PAN -> { zoom = 1.16f; x = 0.065f * way * sin(turn) }
-            BokehConfig.PAN_VERTICAL -> { zoom = 1.16f; y = 0.065f * way * sin(turn) }
-            BokehConfig.KEN_BURNS -> { zoom = 1.20f - 0.10f * way * cos(turn); x = 0.040f * way * cos(turn); y = -0.030f * way * cos(turn) }
-            BokehConfig.SWAY -> { zoom = 1.12f; angle = 0.022f * way * sin(turn); x = 0.018f * way * sin(turn); y = 0.008f * way * cos(2 * turn) }
-            BokehConfig.RIPPLE -> { zoom = 1.04f; ripple = way }
-        }
+        val view = PhotoView(config, position)
         program.use()
         glActiveTexture(GL_TEXTURE0)
         glBindTexture(GL_TEXTURE_2D, textures[2])
         glUniform1i(program.uniform("uPhoto"), 0)
-        glUniform4f(program.uniform("uView"), x, y, 1 / zoom, angle)
+        glUniform4f(program.uniform("uView"), view.x, view.y, 1 / view.zoom, view.angle)
         glUniform1f(program.uniform("uAspect"), aspect)
-        glUniform1f(program.uniform("uRipple"), ripple)
-        glUniform1f(program.uniform("uTurn"), turn)
+        glUniform1f(program.uniform("uRipple"), view.ripple)
+        glUniform1f(program.uniform("uTurn"), view.turn)
         glUniform1f(program.uniform("uGain"), gain)
         glDrawArrays(GL_TRIANGLE_STRIP, 0, 4)
     }

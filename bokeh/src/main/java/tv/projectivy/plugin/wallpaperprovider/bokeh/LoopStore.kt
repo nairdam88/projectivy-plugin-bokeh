@@ -16,6 +16,7 @@ import android.util.Log
 import tv.projectivy.plugin.wallpaperprovider.api.WallpaperProviderContract
 import java.io.File
 import java.io.FileNotFoundException
+import java.util.concurrent.CancellationException
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicInteger
 
@@ -29,20 +30,33 @@ object LoopStore {
     private val worker = Executors.newSingleThreadExecutor()
     private val main = Handler(Looper.getMainLooper())
 
-    /** Called on the main thread: percent 0..100, -1 on failure. */
-    var listener: ((Int) -> Unit)? = null
+    /** Percent of the current render, 100 when it is done, -1 if it failed, or null if there is none. */
+    @Volatile var progress: Int? = null
+        private set
+    val rendering get() = progress in 0..99
+
+    /** Called on the main thread when [progress] has changed. */
+    var listener: (() -> Unit)? = null
 
     /** Why the last render failed, to show to the user: there is no other way to hear about it. */
     @Volatile var error = ""
+        private set
+
+    /** True if the last loop had to be made by [SoftwareEncoder]. */
+    @Volatile var inSoftware = false
         private set
 
     /** True from Apply until the launcher has picked up the new loop. */
     @Volatile var pending = false
         private set
     private val jobs = AtomicInteger()
+    private val round = AtomicInteger()     // every cancellation starts a new one
     private val waiting = mutableListOf<() -> Unit>()   // main thread only
     private var settingsVisible = false
     private var calls = 0
+
+    /** Main thread only: whether the app must not be frozen now. */
+    val busy get() = jobs.get() > 0 || pending && calls <= MAX_CALLS
 
     /**
      * The launcher only acts on an update while its home screen is showing; otherwise it brings back
@@ -52,9 +66,8 @@ object LoopStore {
     fun onSettingsVisible(context: Context, visible: Boolean) {
         settingsVisible = visible
         main.removeCallbacksAndMessages(CALL)
-        if (visible) return
-        val app = context.applicationContext
-        if (pending) startCalling(app) else app.stopService(Intent(app, WallpaperProviderService::class.java))
+        calls = 0
+        if (!visible && pending) startCalling(context.applicationContext) else RenderService.stopIfDone()
     }
 
     fun onServed() { pending = false }
@@ -70,7 +83,7 @@ object LoopStore {
 
     private fun call(app: Context) {
         if (!pending || calls++ >= MAX_CALLS) {
-            app.stopService(Intent(app, WallpaperProviderService::class.java))
+            RenderService.stopIfDone()
             return
         }
         notifyLauncher(app)
@@ -90,15 +103,25 @@ object LoopStore {
 
     fun render(context: Context, config: BokehConfig) {
         val app = context.applicationContext
+        val mine = round.get()
+        fun report(percent: Int) {
+            if (round.get() != mine) throw CancellationException()
+            main.post { if (round.get() == mine) { progress = percent; listener?.invoke() } }
+        }
+        progress = 0
         jobs.incrementAndGet()
+        RenderService.start(app)
         worker.execute {
             val target = file(app, config)
             val temporary = File(app.cacheDir, "render.mp4")
             try {
+                report(0)
+                inSoftware = false
                 if (!target.isFile) {
                     val started = System.currentTimeMillis()
-                    LoopEncoder.encode(config, Photos.load(app, config.photo), temporary) { report(it) }
+                    inSoftware = !LoopEncoder.encode(config, Photos.load(app, config.photo), temporary) { report(it) }
                     Mp4Repeater.repeat(temporary, REPEATS)
+                    report(99)  // the last chance to cancel
                     check(temporary.renameTo(target)) { "Could not store the loop" }
                     Log.i("Bokeh", "Rendered ${target.name}: ${target.length()} bytes in ${System.currentTimeMillis() - started} ms")
                 }
@@ -108,18 +131,27 @@ object LoopStore {
                 pending = true
                 main.post { if (!settingsVisible) startCalling(app) }
                 report(100)
+            } catch (e: CancellationException) {
+                Log.i("Bokeh", "Render cancelled")
             } catch (e: Throwable) {
                 Log.e("Bokeh", "Render failed", e)
                 error = e.message ?: e.javaClass.simpleName
-                report(-1)
+                runCatching { report(-1) }
             } finally {
                 temporary.delete()
-                main.post { if (jobs.decrementAndGet() == 0) waiting.toList().also { waiting.clear() }.forEach { it() } }
+                main.post {
+                    if (jobs.decrementAndGet() == 0) waiting.toList().also { waiting.clear() }.forEach { it() }
+                    RenderService.stopIfDone()
+                }
             }
         }
     }
 
-    private fun report(percent: Int) { main.post { listener?.invoke(percent) } }
+    /** Stops rendering; the wallpaper stays as it is. */
+    fun cancel() {
+        round.incrementAndGet()
+        progress = null
+    }
 
     private fun notifyLauncher(context: Context) = context.sendBroadcast(
         Intent(WallpaperProviderContract.ACTION_WALLPAPER_PROVIDER_UPDATED)

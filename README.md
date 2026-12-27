@@ -21,7 +21,7 @@ Once it's installed:
 
 That's it, the wallpaper starts moving.
 
-To change how it looks, open **Bokeh** from your apps. Everything you change is previewed live. When you like it, choose **Apply** and go back to the home screen. Your TV then needs a minute or two to make the new wallpaper.
+To change how it looks, open **Bokeh** from your apps. Everything you change is previewed live. When you like it, choose **Apply** and wait until it says **Done**, which takes a minute or two. Then go back to the home screen.
 
 ## Important: turn off Projectivy's shadow
 
@@ -69,6 +69,7 @@ Turn off Projectivy's shadow as described above, or the black turns dark grey.
 
 - **Can't find your photos?** Copy them to the TV's own storage and allow Bokeh to see your photos when it asks.
 - **Wallpaper didn't change?** Stay on the home screen for a minute.
+- **Old or unusual TV?** If it can't make the wallpaper in 1080p, Bokeh makes it in 720p without the TV's video hardware. That takes longer.
 - **Privacy:** no account, no ads, no internet access. Your photos stay on your TV.
 
 Found a bug or have an idea? [Open an issue](../../issues).

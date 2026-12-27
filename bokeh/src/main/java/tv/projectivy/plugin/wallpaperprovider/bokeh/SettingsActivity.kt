@@ -1,17 +1,12 @@
 package tv.projectivy.plugin.wallpaperprovider.bokeh
 
-import android.content.Context
-import android.content.Intent
-import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.drawable.BitmapDrawable
 import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
-import android.opengl.GLSurfaceView
 import android.os.Build
 import android.os.Bundle
-import android.os.SystemClock
 import android.text.SpannableString
 import android.text.Spanned
 import android.text.style.ReplacementSpan
@@ -19,6 +14,7 @@ import android.view.KeyEvent
 import android.view.View
 import android.view.WindowManager
 import android.widget.FrameLayout
+import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.fragment.app.FragmentActivity
 import androidx.leanback.app.GuidedStepSupportFragment
@@ -26,13 +22,11 @@ import androidx.leanback.widget.GuidanceStylist.Guidance
 import androidx.leanback.widget.GuidedAction
 import androidx.lifecycle.Lifecycle
 import java.util.concurrent.Executors
-import javax.microedition.khronos.egl.EGLConfig
-import javax.microedition.khronos.opengles.GL10
 
 /** Settings on top of a live preview, drawn by the same code that renders the video. */
 class SettingsActivity : FragmentActivity() {
     private lateinit var preview: Preview
-    private lateinit var previewView: GLSurfaceView
+    private lateinit var root: FrameLayout
 
     var config: BokehConfig
         get() = Prefs.load(this)
@@ -41,28 +35,31 @@ class SettingsActivity : FragmentActivity() {
     /** Shows a look without saving it. */
     fun show(config: BokehConfig) { preview.config = config }
 
-    fun setPreviewRunning(running: Boolean) {
-        previewView.renderMode = if (running) GLSurfaceView.RENDERMODE_CONTINUOUSLY else GLSurfaceView.RENDERMODE_WHEN_DIRTY
+    fun setPreviewRunning(running: Boolean) { preview.running = running }
+
+    private fun showInSoftware() {
+        if (isDestroyed || preview is SoftwarePreview) return
+        val old = preview
+        old.onPause()
+        preview = SoftwarePreview(this, old.config).also { it.running = old.running }
+        root.removeView(old.view)
+        root.addView(preview.view, 0)
+        if (lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) preview.onResume()
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        preview = Preview(applicationContext, config)
-        previewView = GLSurfaceView(this).apply {
-            setEGLContextClientVersion(3)
-            holder.setFixedSize(640, 360)
-            setRenderer(preview)
-            isFocusable = false
-        }
+        preview = if (GpuPreview.isSupported(this)) GpuPreview(this, config) { runOnUiThread { showInSoftware() } } else SoftwarePreview(this, config)
         val container = FrameLayout(this).apply { id = R.id.settings_container }
-        setContentView(FrameLayout(this).apply { addView(previewView); addView(container) })
+        root = FrameLayout(this).apply { addView(preview.view); addView(container) }
+        setContentView(root)
         if (savedInstanceState == null) {
             GuidedStepSupportFragment.addAsRoot(this, MainStep(), R.id.settings_container)
         }
     }
 
-    override fun onResume() { super.onResume(); previewView.onResume() }
+    override fun onResume() { super.onResume(); preview.onResume() }
     override fun onStart() { super.onStart(); LoopStore.onSettingsVisible(this, true) }
     override fun onStop() {
         LoopStore.onSettingsVisible(this, false)
@@ -71,8 +68,8 @@ class SettingsActivity : FragmentActivity() {
         if (!isChangingConfigurations) LoopStore.whenIdle { if (!lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) finish() }
     }
     override fun onPause() {
-        previewView.onPause()
-        if (LoopStore.pending) runCatching { startService(Intent(this, WallpaperProviderService::class.java)) }
+        preview.onPause()
+        if (LoopStore.pending) RenderService.start(this)
         super.onPause()
     }
 
@@ -85,33 +82,6 @@ class SettingsActivity : FragmentActivity() {
             return true
         }
         return super.dispatchKeyEvent(event)
-    }
-
-    private class Preview(private val context: Context, @Volatile var config: BokehConfig) : GLSurfaceView.Renderer {
-        private var scene: BokehScene? = null
-        private var shown: BokehConfig? = null
-        private var photo: Bitmap? = null
-        private var photoName = ""
-        private var width = 0
-        private var height = 0
-
-        override fun onSurfaceCreated(gl: GL10?, eglConfig: EGLConfig?) { scene = null }
-        override fun onSurfaceChanged(gl: GL10?, w: Int, h: Int) {
-            scene?.release(); scene = null
-            width = w; height = h
-        }
-
-        override fun onDrawFrame(gl: GL10?) {
-            val wanted = config
-            if (scene == null || shown != wanted) {
-                scene?.release()
-                if (photoName != wanted.photo) { photo = Photos.load(context, wanted.photo, halfSize = true); photoName = wanted.photo }
-                scene = BokehScene(wanted, width, height, photo)
-                shown = wanted
-            }
-            val period = Motion.SECONDS * 1000L
-            scene?.draw((SystemClock.uptimeMillis() % period) / period.toFloat())
-        }
     }
 }
 
@@ -189,28 +159,12 @@ class MainStep : Step() {
     override fun onResume() {
         super.onResume()
         host.show(host.config)
-        LoopStore.listener = { percent -> onProgress(percent) }
+        // The settings were closed and opened again meanwhile
+        if (LoopStore.rendering) add(parentFragmentManager, RenderStep(), R.id.settings_container)
         val selected = selectedActionPosition
         actions = build()
         selectedActionPosition = selected
     }
-
-    override fun onPause() { LoopStore.listener = null; super.onPause() }
-
-    private fun onProgress(percent: Int) {
-        val apply = findActionById(APPLY) ?: return
-        val busy = percent in 0..99
-        apply.description = when {
-            busy -> "Rendering… $percent%"
-            percent == 100 -> "Done. Press Home to see it."
-            else -> "Rendering failed on ${Build.MODEL}, Android ${Build.VERSION.RELEASE}:\n${LoopStore.error}"
-        }
-        host.setPreviewRunning(!busy)
-        notifyActionChanged(findActionPositionById(APPLY))
-        rendering = busy
-    }
-
-    private var rendering = false
 
     private val selectedId get() = actions.getOrNull(selectedActionPosition)?.id
     val isSliderSelected get() = selectedId == BLUR || selectedId == TRANSPARENCY
@@ -239,7 +193,10 @@ class MainStep : Step() {
         val c = host.config
         fun next(level: Int) = (level + 1) % names.getValue(action.id).size
         when (action.id) {
-            APPLY -> if (!rendering) { onProgress(0); LoopStore.render(host, c) }
+            APPLY -> {
+                if (!LoopStore.rendering) LoopStore.render(host, c)
+                add(parentFragmentManager, RenderStep(), R.id.settings_container)
+            }
             SHUFFLE -> host.config = c.copy(seed = kotlin.random.Random.nextInt(1, BokehConfig.MAX_SEED))
             PHOTO -> if (Photos.allowed(requireContext())) openPhotos() else askForPhotos.launch(Photos.permission)
             PHOTO_MOTION -> add(parentFragmentManager, PhotoMotionStep(), R.id.settings_container)
@@ -287,6 +244,73 @@ class MainStep : Step() {
         const val PHOTO_MOTION = 15L
         const val PHOTO_SPEED = 16L
         const val TRANSPARENCY = 17L
+    }
+}
+
+/** Shown from Apply until the loop is done. Going back would hide what is still going on, so the only way out is to cancel it. */
+class RenderStep : Step() {
+    private val stay = object : OnBackPressedCallback(true) {
+        override fun handleOnBackPressed() { selectedActionPosition = findActionPositionById(LEAVE) }
+    }
+
+    override fun onCreateGuidance(savedInstanceState: Bundle?) = Guidance(
+        "Your new wallpaper", "You can press Home at any time. It will be finished in the background and then appear by itself.",
+        getString(R.string.plugin_name), null
+    )
+
+    // The first one has the focus, so that pressing OK twice on Apply does not cancel
+    override fun onCreateActions(actions: MutableList<GuidedAction>, savedInstanceState: Bundle?) {
+        actions += GuidedAction.Builder(requireContext()).id(STATE).title("Rendering…").multilineDescription(true).build()
+        actions += action(LEAVE, "Cancel rendering", "Your wallpaper stays as it is")
+    }
+
+    override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
+        super.onViewCreated(view, savedInstanceState)
+        requireActivity().onBackPressedDispatcher.addCallback(viewLifecycleOwner, stay)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        LoopStore.listener = { show() }
+        show()
+    }
+
+    override fun onPause() {
+        LoopStore.listener = null
+        host.setPreviewRunning(true)
+        super.onPause()
+    }
+
+    private fun show() {
+        val percent = LoopStore.progress ?: return parentFragmentManager.popBackStack() // the app was restarted meanwhile
+        val busy = LoopStore.rendering
+        stay.isEnabled = busy
+        host.setPreviewRunning(!busy)
+        findActionById(STATE)?.apply {
+            title = if (busy) "Rendering…" else if (percent == 100) "Done" else "Rendering failed"
+            description = when {
+                busy -> slider(percent)
+                percent == 100 && LoopStore.inSoftware -> "Press Home to see it.\nIt is in 720p, because this TV could not make it in 1080p."
+                percent == 100 -> "Press Home to see it."
+                else -> "${Build.MODEL}, Android ${Build.VERSION.RELEASE}:\n${LoopStore.error}"
+            }
+        }
+        notifyActionChanged(findActionPositionById(STATE))
+        if (!busy) {
+            findActionById(LEAVE)?.apply { title = "Back to the settings"; description = null }
+            notifyActionChanged(findActionPositionById(LEAVE))
+        }
+    }
+
+    override fun onGuidedActionClicked(action: GuidedAction) {
+        if (action.id != LEAVE) return
+        if (LoopStore.rendering) LoopStore.cancel()
+        parentFragmentManager.popBackStack()
+    }
+
+    private companion object {
+        const val STATE = 1L
+        const val LEAVE = 2L
     }
 }
 

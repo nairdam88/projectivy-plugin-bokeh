@@ -1,7 +1,6 @@
 package tv.projectivy.plugin.wallpaperprovider.bokeh
 
 import android.graphics.Bitmap
-import android.graphics.Color
 import android.opengl.GLES30.*
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
@@ -61,30 +60,18 @@ class BokehScene(
         glBindFramebuffer(GL_FRAMEBUFFER, 0)
     }
 
-    private val backdrop = photo?.let { PhotoBackdrop(it, config, width, height) }
-    private val black = backdrop == null && config.pureBlack
-    // Without the glow behind them the shapes need some more light of their own
-    private val strength = (100 - config.transparency) / 50f * when {
-        !black -> 1f
-        config.motion == BokehConfig.LAVA -> 2.2f
-        config.motion == BokehConfig.COLLIDE -> 2.4f
-        else -> 3.6f // these also fade in and out
-    }
-    /** How much a shape hides the photo behind it. */
-    private val cover = if (backdrop == null) 0f else 0.35f + 0.5f * (strength - 1).coerceAtLeast(0f)
+    private val look = Look(config, photo != null)
+    private val backdrop = photo?.let { PhotoBackdrop(it, config, look, width, height) }
 
     fun draw(position: Float, outputFramebuffer: Int = 0) {
         glBindVertexArray(vertexArray[0])
         glBindFramebuffer(GL_FRAMEBUFFER, framebuffer[0])
         glViewport(0, 0, width, height)
-        val bg = rgb(config.background)
+        val bg = look.background
         glClearColor(bg[0], bg[1], bg[2], 1f)
         glClear(GL_COLOR_BUFFER_BIT)
         glEnable(GL_BLEND)
         glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA) // plain adding, except that shapes dim a photo behind them a little
-        val light = floatArrayOf(0.6f, 1f, 1.5f)[config.brightness]
-        val c1 = rgb(config.color1)
-        val c2 = rgb(config.color2)
         val turn = 2 * PI.toFloat() * position
         backdrop?.draw(turn)
 
@@ -93,19 +80,14 @@ class BokehScene(
         glUniform1i(shape.uniform("uShape"), 0)
         glUniform4f(shape.uniform("uAxis"), 1f, 0f, 1f, 0f)
         glUniform1f(shape.uniform("uStretch"), 1f)
-        // Large, very soft light areas: the blurred background
-        if (backdrop == null && !black) {
-            glow(0.22f * aspect + 0.10f * cos(turn), 0.75f + 0.08f * sin(turn), 0.95f, c1, 0.26f * light)
-            glow(0.80f * aspect + 0.12f * sin(turn), 0.25f + 0.08f * cos(turn), 1.00f, c2, 0.20f * light)
-            glow(0.55f * aspect - 0.10f * sin(turn), 0.55f - 0.10f * cos(turn), 0.70f, mix(c1, c2, 0.5f), 0.12f * light)
-        }
-        glUniform1f(shape.uniform("uCover"), cover)
+        look.glows(turn, aspect) { x, y, radius, color, alpha -> quad(x, y, radius, -1f, color, alpha) }
+        glUniform1f(shape.uniform("uCover"), look.cover)
 
-        if (lava != null) drawLava(lava, turn, c1, c2, light) else motion.forEach(position) { s ->
+        if (lava != null) drawLava(lava, turn) else motion.forEach(position) { s ->
             glUniform1i(shape.uniform("uShape"), s.shape)
             glUniform4f(shape.uniform("uAxis"), cos(s.axis), sin(s.axis), cos(s.rotation), sin(s.rotation))
             glUniform1f(shape.uniform("uStretch"), s.stretch)
-            quad(s.x, s.y, s.radius, s.softness, mix(c1, c2, s.mix), s.alpha * light * strength)
+            quad(s.x, s.y, s.radius, s.softness, Look.mix(look.color1, look.color2, s.mix), s.alpha * look.light * look.strength)
         }
 
         glDisable(GL_BLEND)
@@ -115,12 +97,12 @@ class BokehScene(
         glBindTexture(GL_TEXTURE_2D, texture[0])
         glUniform1i(finish.uniform("uScene"), 0)
         glUniform1f(finish.uniform("uGrain"), grain / 255f)
-        glUniform1f(finish.uniform("uBlack"), if (black) 1f else 0f)
+        glUniform1f(finish.uniform("uBlack"), if (look.black) 1f else 0f)
         glDrawArrays(GL_TRIANGLE_STRIP, 0, 4)
     }
 
     /** All blobs in one pass: their fields add up, which is what makes them flow into each other. */
-    private fun drawLava(program: Program, turn: Float, c1: FloatArray, c2: FloatArray, light: Float) {
+    private fun drawLava(program: Program, turn: Float) {
         var count = 0
         motion.forEach(turn / (2 * PI.toFloat())) { s ->
             blobs[count * 4] = s.x; blobs[count * 4 + 1] = s.y
@@ -134,16 +116,13 @@ class BokehScene(
         glUniform1i(program.uniform("uCount"), count)
         glUniform1f(program.uniform("uTurn"), turn)
         glUniform1f(program.uniform("uAspect"), aspect)
-        glUniform1f(program.uniform("uLight"), strength * if (backdrop == null) light else light * 0.8f)
-        glUniform1f(program.uniform("uCover"), cover)
-        glUniform1f(program.uniform("uBlack"), if (black) 1f else 0f)
-        glUniform3fv(program.uniform("uColor1"), 1, c1, 0)
-        glUniform3fv(program.uniform("uColor2"), 1, c2, 0)
+        glUniform1f(program.uniform("uLight"), look.lavaLight)
+        glUniform1f(program.uniform("uCover"), look.cover)
+        glUniform1f(program.uniform("uBlack"), if (look.black) 1f else 0f)
+        glUniform3fv(program.uniform("uColor1"), 1, look.color1, 0)
+        glUniform3fv(program.uniform("uColor2"), 1, look.color2, 0)
         glDrawArrays(GL_TRIANGLE_STRIP, 0, 4)
     }
-
-    private fun glow(x: Float, y: Float, radius: Float, color: FloatArray, alpha: Float) =
-        quad(x, y, radius, -1f, color, alpha)
 
     private fun quad(x: Float, y: Float, radius: Float, softness: Float, color: FloatArray, alpha: Float) {
         glUniform4f(shape.uniform("uRect"), x / aspect * 2 - 1, y * 2 - 1, radius * MARGIN / aspect * 2, radius * MARGIN * 2)
@@ -159,9 +138,6 @@ class BokehScene(
         glDeleteBuffers(1, vertexBuffer, 0)
         glDeleteVertexArrays(1, vertexArray, 0)
     }
-
-    private fun rgb(c: Int) = floatArrayOf(Color.red(c) / 255f, Color.green(c) / 255f, Color.blue(c) / 255f)
-    private fun mix(a: FloatArray, b: FloatArray, t: Float) = FloatArray(3) { a[it] + (b[it] - a[it]) * t }
 
     internal class Program(vertex: String, fragment: String) {
         private val id = glCreateProgram()

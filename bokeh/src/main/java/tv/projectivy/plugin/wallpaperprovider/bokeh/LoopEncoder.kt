@@ -11,8 +11,16 @@ import android.opengl.EGLConfig
 import android.opengl.EGLExt
 import android.view.Surface
 import java.io.File
+import java.util.concurrent.CancellationException
+import java.util.concurrent.ExecutionException
+import java.util.concurrent.FutureTask
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.TimeoutException
 
-/** Renders one seamless loop straight from the GPU into the hardware video encoder. */
+/**
+ * Renders one seamless loop straight from the GPU into the hardware video encoder. If that fails in
+ * every way, [SoftwareEncoder] does it, which needs neither.
+ */
 object LoopEncoder {
     class Quality(val mime: String, val bitRate: Int, val constant: Boolean, val maxQp: Int, val grain: Float, val plain: Boolean = false)
 
@@ -30,6 +38,9 @@ object LoopEncoder {
     /** For encoders that refuse the settings above: nothing optional, so nearly every device accepts it. */
     private val PLAIN = Quality(MediaFormat.MIMETYPE_VIDEO_AVC, 10_000_000, false, 0, 2f, plain = true)
     private const val TIMEOUT_US = 10_000L
+    private const val STUCK_NS = 30_000_000_000L
+
+    private class Stuck : Exception("Encoder got stuck")
 
     private class Attempt(val info: MediaCodecInfo, val quality: Quality, val width: Int, val height: Int) {
         override fun toString() = "${info.name} ${width}x$height"
@@ -44,21 +55,79 @@ object LoopEncoder {
             plain.map { (info, q) -> Attempt(info, q, 1280, 720) }
     }
 
-    fun encode(config: BokehConfig, photo: Bitmap?, target: File, onProgress: (Int) -> Unit) {
+    /**
+     * Returns false if the TV's own encoders all failed and the loop is a smaller one made in software.
+     * [onProgress] may throw a [CancellationException] to stop it.
+     */
+    fun encode(config: BokehConfig, photo: Bitmap?, target: File, onProgress: (Int) -> Unit): Boolean {
         val errors = mutableListOf<String>()
-        for (attempt in attempts()) {
+        fun failed(what: Any, e: Throwable) {
+            android.util.Log.w("Bokeh", "$what failed", e)
+            errors += "$what: ${(e.message ?: e.javaClass.simpleName).take(120)}"
+        }
+        val attempts = try { attempts() } catch (e: Throwable) { failed("Encoder list", e); emptyList() }
+        for (attempt in attempts) {
             try {
                 target.delete()
-                encodeWith(attempt.info, attempt.quality, config, photo, target, 0, FRAMES, attempt.width, attempt.height, onProgress)
+                watched(onProgress) { progress ->
+                    encodeWith(attempt.info, attempt.quality, config, photo, target, 0, FRAMES, attempt.width, attempt.height, progress)
+                }
                 android.util.Log.i("Bokeh", "Encoded with $attempt")
-                return
+                return true
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Throwable) { // also when out of memory: a smaller size may still fit
-                android.util.Log.w("Bokeh", "$attempt failed", e)
-                errors += "$attempt: ${(e.message ?: e.javaClass.simpleName).take(120)}"
+                failed(attempt, e)
+                if (e is Stuck) break // the others would only cost more time
             }
         }
+        try {
+            target.delete()
+            SoftwareEncoder.encode(config, photo?.let { picture(it) }, target, onProgress = onProgress)
+            android.util.Log.i("Bokeh", "Encoded in software")
+            return false
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Throwable) {
+            failed("Software", e)
+        }
         // The first and the last say the most, and fit on the screen
-        error(if (errors.isEmpty()) "No H.264 video encoder" else listOf(errors.first(), errors.last()).distinct().joinToString("\n"))
+        error(listOf(errors.first(), errors.last()).distinct().joinToString("\n"))
+    }
+
+    internal fun picture(photo: Bitmap) =
+        Picture(IntArray(photo.width * photo.height).also { photo.getPixels(it, 0, photo.width, 0, 0, photo.width, photo.height) }, photo.width, photo.height)
+
+    /**
+     * Runs [work] on a thread of its own and gives up on it when it makes no progress any more: a
+     * broken driver can block a call forever. If that call does return one day, the work ends there.
+     */
+    internal fun watched(onProgress: (Int) -> Unit, stuckAfter: Long = STUCK_NS, work: ((Int) -> Unit) -> Unit) {
+        val lock = Any()
+        var lastSign = System.nanoTime()
+        var abandoned = false
+        val task = FutureTask {
+            work { percent ->
+                synchronized(lock) {
+                    if (abandoned) throw Stuck()
+                    lastSign = System.nanoTime()
+                    onProgress(percent)
+                }
+            }
+        }
+        Thread(task, "Bokeh encoder").apply { isDaemon = true }.start()
+        while (true) {
+            try {
+                task.get(250, TimeUnit.MILLISECONDS)
+                return
+            } catch (e: ExecutionException) {
+                throw e.cause ?: e
+            } catch (e: TimeoutException) {
+                synchronized(lock) {
+                    if (System.nanoTime() - lastSign > stuckAfter) { abandoned = true; throw Stuck() }
+                }
+            }
+        }
     }
 
     private fun encoders(mime: String, hardware: Boolean) = MediaCodecList(MediaCodecList.REGULAR_CODECS).codecInfos.filter {
@@ -111,7 +180,7 @@ object LoopEncoder {
             }
             scene.release()
             codec.signalEndOfInputStream()
-            writer.drain(untilEnd = true)
+            writer.drain(untilEnd = true) { onProgress(99) }
             // An encoder may skip a few frames to keep its bit rate; the one before then just shows longer
             check(writer.samples >= count * 95 / 100) { "Encoded ${writer.samples} of $count frames" }
             muxer.stop()
@@ -129,7 +198,7 @@ object LoopEncoder {
         var samples = 0
             private set
 
-        fun drain(untilEnd: Boolean) {
+        fun drain(untilEnd: Boolean, onOutput: () -> Unit = {}) {
             var giveUpAt = System.nanoTime() + 15_000_000_000L
             while (true) {
                 val index = codec.dequeueOutputBuffer(info, if (untilEnd) TIMEOUT_US else 0)
@@ -146,6 +215,7 @@ object LoopEncoder {
                             samples++
                         }
                         codec.releaseOutputBuffer(index, false)
+                        onOutput()
                         if (info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0) return
                     }
                     index == MediaCodec.INFO_TRY_AGAIN_LATER -> {
